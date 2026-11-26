@@ -1,0 +1,249 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+// by:Diego Carvalho Felix
+
+datasource db {
+  provider = "postgresql" // Pode alterar para mysql ou sqlite se necessário
+}
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+// ------------------------------------------------------
+// ENUMS (Tipos de Opções Fixas)
+// ------------------------------------------------------
+
+enum UserRole {
+  ADMIN // Administrador do Sistema (Gestão completa)
+  MANAGER // Gestor de Transporte / Secretaria de Educação
+  DRIVER // Motorista (Acesso ao app de navegação/rotas)
+  MONITOR // Monitor de Rota
+  GUARDIAN // Pai/Mãe/Responsável pelo aluno
+}
+
+enum Shift {
+  MORNING // Manhã
+  AFTERNOON // Tarde
+  NIGHT // Noite
+  FULL_TIME // Integral
+}
+
+enum VehicleType {
+  BUS // Ônibus
+  MICROBUS // Micro-ônibus
+  VAN // Van
+  BOAT // Barco/Embarcação
+  OTHER // Outro
+}
+
+enum VehicleStatus {
+  ACTIVE // Em Operação
+  MAINTENANCE // Manutenção
+  INACTIVE // Baixado/Inativo
+}
+
+// ------------------------------------------------------
+// MODELOS / TABELAS
+// ------------------------------------------------------
+
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  passwordHash String
+  name         String
+  phone        String?
+  role         UserRole  @default(GUARDIAN)
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  // VÍNCULOS OPCIONAIS COM OUTRAS ENTIDADES (dependendo do papel)
+
+  // 1. Se o usuário for um Motorista ou Monitor cadastrado na frota
+  driverId String? @unique
+  driver   Driver? @relation("UserDriver", fields: [driverId], references: [id], onDelete: SetNull)
+
+  // 2. Se o usuário for Pai/Mãe/Responsável (pode ter 1 ou mais alunos vinculados)
+  students Student[] @relation("GuardianStudents")
+
+  @@map("users")
+}
+
+/// Escolas (Destinos)
+model School {
+  id        String   @id @default(uuid())
+  inepCode  String?  @unique // Código INEP oficial
+  name      String
+  address   String
+  latitude  Float
+  longitude Float
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relacionamentos
+  students   Student[]
+  routeStops RouteStop[]
+
+  @@map("schools")
+}
+
+/// Alunos (Demanda)
+model Student {
+  id                  String   @id @default(uuid())
+  registrationNumber  String?  @unique // Matrícula escolar
+  name                String
+  address             String
+  latitude            Float
+  longitude           Float
+  shift               Shift
+  hasSpecialNeeds     Boolean  @default(false)
+  specialNeedsDetails String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  // Relacionamento com Escola
+  schoolId String
+  school   School @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+
+  // Responsáveis vinculados ao aluno
+  guardians User[] @relation("GuardianStudents")
+
+  // Relacionamento opcional com Ponto de Parada
+  stopPointId String?
+  stopPoint   StopPoint? @relation(fields: [stopPointId], references: [id], onDelete: SetNull)
+
+  // Relacionamento com Rota
+  routeId String?
+  route   Route?  @relation(fields: [routeId], references: [id], onDelete: SetNull)
+
+  @@map("students")
+}
+
+/// Pontos de Parada (Embarque/Desembarque)
+model StopPoint {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  latitude    Float
+  longitude   Float
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relacionamentos
+  students   Student[]
+  routeStops RouteStop[]
+
+  @@map("stop_points")
+}
+
+/// Motoristas e Monitores
+model Driver {
+  id          String   @id @default(uuid())
+  cpf         String   @unique
+  name        String
+  cnhNumber   String   @unique
+  cnhCategory String // Ex: D, E
+  phone       String?
+  isMonitor   Boolean  @default(false) // Define se é motorista ou apenas monitor
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relacionamentos
+  user            User?   @relation("UserDriver")
+  routesAsDriver  Route[] @relation("DriverRoutes")
+  routesAsMonitor Route[] @relation("MonitorRoutes")
+
+  @@map("drivers")
+}
+
+/// Frota de Veículos
+model Vehicle {
+  id            String        @id @default(uuid())
+  licensePlate  String        @unique // Placa
+  type          VehicleType   @default(BUS)
+  capacity      Int // Capacidade de passageiros
+  avgKmPerLiter Float? // Consumo médio (Km/L)
+  status        VehicleStatus @default(ACTIVE)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  // Relacionamentos
+  routes Route[]
+
+  @@map("vehicles")
+}
+
+/// Rotas / Itinerários Gerados
+model Route {
+  id               String   @id @default(uuid())
+  code             String   @unique // Ex: ROTA-001
+  name             String
+  totalDistanceKm  Float // Distância total percorrida (ida e volta)
+  estimatedTimeMin Int // Tempo estimado do percurso em minutos
+  shift            Shift
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  // Relacionamento com Veículo
+  vehicleId String?
+  vehicle   Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+
+  // Relacionamento com Motorista
+  driverId String?
+  driver   Driver? @relation("DriverRoutes", fields: [driverId], references: [id], onDelete: SetNull)
+
+  // Relacionamento com Monitor
+  monitorId String?
+  monitor   Driver? @relation("MonitorRoutes", fields: [monitorId], references: [id], onDelete: SetNull)
+
+  // Relacionamentos de listas
+  students   Student[]
+  routeStops RouteStop[]
+  cost       RouteCost?
+
+  @@map("routes")
+}
+
+/// Tabela intermediária para definir a Sequência de Paradas e Escolas em cada Rota
+model RouteStop {
+  id       String @id @default(uuid())
+  sequence Int // Ordem da parada na rota (1, 2, 3...)
+  stopType String // "EMBARQUE" (Ponto de Parada) ou "DESEMBARQUE" (Escola)
+
+  // Relacionamento com a Rota
+  routeId String
+  route   Route  @relation(fields: [routeId], references: [id], onDelete: Cascade)
+
+  // Opcional: Se a parada for um Ponto de Parada de Alunos
+  stopPointId String?
+  stopPoint   StopPoint? @relation(fields: [stopPointId], references: [id], onDelete: Cascade)
+
+  // Opcional: Se a parada for a Escola de Destino
+  schoolId String?
+  school   School? @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@unique([routeId, sequence]) // Garante que a ordem da rota seja única
+  @@map("route_stops")
+}
+
+/// Custos da Rota (Parâmetros operacionais e licitatórios)
+model RouteCost {
+  id                   String   @id @default(uuid())
+  fuelPricePerLiter    Float // Preço do combustível utilizado de base
+  maintenanceCostPerKm Float? // Custo estimado de manutenção por km
+  monthlyDistanceKm    Float // Quilometragem total estimada no mês
+  estimatedMonthlyCost Float // Custo mensal total da rota
+  updatedAt            DateTime @updatedAt
+
+  // Relacionamento 1 para 1 com a Rota
+  routeId String @unique
+  route   Route  @relation(fields: [routeId], references: [id], onDelete: Cascade)
+
+  @@map("route_costs")
+}
