@@ -1,3 +1,7 @@
+import { Request, Response, NextFunction } from "express";
+
+import jwt from "jsonwebtoken";
+
 declare module "jsonwebtoken" {
   interface JwtPayload {
     userId: number;
@@ -11,9 +15,6 @@ declare module "jsonwebtoken" {
   export default jwt;
 }
 
-import { Request, Response, NextFunction } from "express";
-
-import jwt from "jsonwebtoken";
 
 export function authMiddleware(
   req: Request,
